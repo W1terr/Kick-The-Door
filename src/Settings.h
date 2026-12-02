@@ -68,7 +68,10 @@ namespace Settings
 		float kickCost{ 40.0f };             // stamina such a kick takes
 		float kickStagger{ 0.75f };          // stagger strength (the first word of Unrelenting Force: 0.75)
 		bool  sprintKnockdown{ true };       // kicked while sprinting, people in light or no armor fall over
-		float sprintKnockdownForce{ 4.0f };
+		bool  sprintKnockdownHeavy{ false };  // and people in heavy armor too
+		bool  kickKnockdown{ false };        // every kick (not only out of a sprint) knocks people in light or no armor over
+		bool  kickKnockdownHeavy{ false };   // and people in heavy armor too
+		float sprintKnockdownForce{ 4.0f };  // the force of any kick knockdown
 		float sprintSlide{ 120.0f };         // kicked out of a sprint, the run carries the player this far (units) first
 		bool  comboKicks{ true };            // the kick key works during melee swings and combos: the attack stops, the kick plays
 
@@ -122,7 +125,8 @@ namespace Settings
 	};
 
 	void Load();
-	void Save();
+	bool        Save();      // to the player's own file (Documents, next to the log), else the mod's INI; false: not written
+	std::string Snapshot();  // every setting as it would be written (the menu saves when this changes)
 
 	Values&      Get();
 	// the rule for a lock level, or for unlocked doors (kUnlocked)

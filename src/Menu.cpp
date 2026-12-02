@@ -35,6 +35,33 @@ namespace Menu
 		bool              captureGamepad{ false };
 		std::atomic<bool> saveNow{ false };      // a captured key: written with the next frame
 
+		// Saved when a setting changed and then rested a moment (a dragged slider isn't written every frame), at once
+		// for a captured key, and when the menu closes. Checked while a settings page draws; not only on closing: that
+		// event alone left some players' changes unsaved.
+		constexpr auto                        kSaveDelay = std::chrono::milliseconds(750);
+		std::string                           saved;  // the settings as last written (or read)
+		std::string                           last;   // as they were the frame before
+		std::chrono::steady_clock::time_point changedAt{};
+
+		void SaveIfDue(bool a_force)
+		{
+			std::scoped_lock lock(Settings::Lock());
+			const auto       now = Settings::Snapshot();
+			const auto       clock = std::chrono::steady_clock::now();
+			if (saved.empty()) {
+				saved = last = now;  // the first frame: what was read
+			}
+			if (now != last) {
+				last = now;
+				changedAt = clock;
+			}
+			const bool keyCaptured = saveNow.exchange(false);
+			if (now != saved && (a_force || keyCaptured || clock - changedAt >= kSaveDelay)) {
+				saved = now;  // a failed write is logged and not retried until the next change
+				Settings::Save();
+			}
+		}
+
 		// translated label with a fixed ImGui id (it must not change with the language)
 		std::string Id(const char* a_english, const char* a_suffix = "")
 		{
@@ -74,6 +101,7 @@ namespace Menu
 
 		void __stdcall RenderSettings()
 		{
+			SaveIfDue(false);
 			std::scoped_lock lock(Settings::Lock());
 			auto&            s = Settings::Get();
 
@@ -129,6 +157,20 @@ namespace Menu
 			Checkbox(Id("Sprint kicks knock people down").c_str(), &s.sprintKnockdown);
 			Hint("Kicked while you sprint, people in light armor or none fall over. Heavy armor, big creatures and those who can't fall are only staggered.");
 			BeginDisabled(!s.sprintKnockdown);
+			Indent();
+			Checkbox(Id("Heavy armor too", "sprint").c_str(), &s.sprintKnockdownHeavy);
+			Hint("Kicked while you sprint, people in heavy armor fall over as well.");
+			Unindent();
+			EndDisabled();
+			Checkbox(Id("Every kick knocks people down").c_str(), &s.kickKnockdown);
+			Hint("Not only out of a sprint: every kick that lands knocks people in light armor or none over. Big creatures and those who can't fall are only staggered.");
+			BeginDisabled(!s.kickKnockdown);
+			Indent();
+			Checkbox(Id("Heavy armor too", "kick").c_str(), &s.kickKnockdownHeavy);
+			Hint("Every kick knocks people in heavy armor over as well.");
+			Unindent();
+			EndDisabled();
+			BeginDisabled(!s.sprintKnockdown && !s.kickKnockdown);
 			SliderFloat(Id("Knockdown force", "fight").c_str(), &s.sprintKnockdownForce, 0.0f, 12.0f, "%.1f");
 			EndDisabled();
 			SliderFloat(Id("Sprint slide").c_str(), &s.sprintSlide, 0.0f, 200.0f, T("%.0f units"));
@@ -381,6 +423,7 @@ namespace Menu
 
 		void __stdcall RenderLanguages()
 		{
+			SaveIfDue(false);
 			std::scoped_lock lock(Settings::Lock());
 			auto&            s = Settings::Get();
 
@@ -415,14 +458,9 @@ namespace Menu
 
 		void __stdcall OnMenuEvent(SKSEMenuFramework::Model::EventType a_type)
 		{
-			if (a_type == SKSEMenuFramework::Model::EventType::kBeforeRender && saveNow.exchange(false)) {
-				std::scoped_lock lock(Settings::Lock());
-				Settings::Save();
-			}
 			if (a_type == SKSEMenuFramework::Model::EventType::kCloseMenu) {
 				capturing = nullptr;
-				std::scoped_lock lock(Settings::Lock());
-				Settings::Save();
+				SaveIfDue(true);
 			}
 		}
 

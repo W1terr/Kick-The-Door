@@ -815,6 +815,39 @@ namespace Doors
 		return Dot(a_point - a_shape.center, a_shape.normal) >= 0.0f ? a_shape.normal : a_shape.normal * -1.0f;
 	}
 
+	NiPoint3 KickerSide(const Shape& a_shape, const NiPoint3& a_point, const NiPoint3& a_look, bool& a_sure)
+	{
+		constexpr float kLookingAt = 0.3f;  // cos: looking at the door within ~72 deg of straight on
+		constexpr float kClearOf = 30.0f;   // the body's center this far out of the bounds: its position can be trusted
+		NiPoint3        look = a_look;
+		look.z = 0.0f;
+		const float length = M::Length(look);
+		const float into = length > 0.001f ? Dot(look, a_shape.normal) / length : 0.0f;
+		if (std::abs(into) >= kLookingAt) {
+			a_sure = true;
+			return into > 0.0f ? a_shape.normal * -1.0f : a_shape.normal;  // looking along +normal: standing on the - side
+		}
+		a_sure = std::abs(Dot(a_point - a_shape.center, a_shape.normal)) >= a_shape.halfThickness + kClearOf;
+		return NormalTowards(a_shape, a_point);
+	}
+
+	float DistanceFrom(const Shape& a_shape, const NiPoint3& a_point, const NiPoint3& a_side)
+	{
+		NiPoint3 offset = a_point - a_shape.center;
+		offset.z = 0.0f;
+		const float across = std::max(Dot(offset, a_side) - a_shape.halfThickness, 0.0f);
+		const float past = std::max(std::abs(Dot(offset, a_shape.width)) - a_shape.halfWidth, 0.0f);
+		return std::sqrt(across * across + past * past);
+	}
+
+	NiPoint3 OnSide(const Shape& a_shape, const NiPoint3& a_point, const NiPoint3& a_side)
+	{
+		constexpr float kClear = 20.0f;  // past the panel's face
+		const float     wanted = a_shape.halfThickness + kClear;
+		const float     at = Dot(a_point - a_shape.center, a_side);
+		return at >= wanted ? a_point : a_point + a_side * (wanted - at);
+	}
+
 	void Break(const Target& a_target, const NiPoint3& a_from, Cause a_cause, bool a_enter)
 	{
 		auto* const door = a_target.ref;

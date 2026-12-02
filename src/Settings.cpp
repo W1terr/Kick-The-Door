@@ -4,7 +4,37 @@ namespace Settings
 {
 	namespace
 	{
-		constexpr auto kPath = "Data/SKSE/Plugins/KickTheDoor.ini";
+		// The mod's own INI (Data\SKSE\Plugins, next to the DLL): the defaults and the lists. Found from where the DLL
+		// is, not from the working folder.
+		const std::filesystem::path& PluginIni()
+		{
+			static const std::filesystem::path path = [] {
+				HMODULE module = nullptr;
+				wchar_t buffer[MAX_PATH]{};
+				if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+						reinterpret_cast<LPCWSTR>(&PluginIni), &module) &&
+					GetModuleFileNameW(module, buffer, MAX_PATH) > 0) {
+					return std::filesystem::path(buffer).parent_path() / "KickTheDoor.ini";
+				}
+				return std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "KickTheDoor.ini";
+			}();
+			return path;
+		}
+
+		// The player's own settings, as the menu leaves them: Documents\My Games\Skyrim Special Edition\SKSE, next to
+		// our log, read on top of the mod's INI. Outside the mod's files, so a mod update or reinstall (a fresh INI with
+		// the defaults) or a mod manager putting its copy of the INI back doesn't reset them.
+		std::filesystem::path UserIni()
+		{
+			const auto folder = SKSE::log::log_directory();
+			return folder ? *folder / "KickTheDoor.ini" : std::filesystem::path{};
+		}
+
+		constexpr std::array<const char*, 3> kUserHeader{
+			"; Kick the Door - your settings, written by the in-game menu (SKSE Menu Framework > Kick the Door).",
+			R"(; Read on top of Data\SKSE\Plugins\KickTheDoor.ini, whose values are the defaults. Delete this file to go back)",
+			"; to them. The door, shout, scene and race lists are only read from that INI.",
+		};
 
 		Values     values;
 		Lists      lists;
@@ -95,9 +125,12 @@ namespace Settings
 		{
 			return { a_section, a_key,
 				[&a_value, a_key, a_min, a_max](const std::string& a_text) {
-					try {
-						a_value = std::clamp(std::stof(a_text), a_min, a_max);
-					} catch (...) {
+					// not std::stof: it follows the C locale, which another plugin may have set to a decimal comma
+					float parsed = 0.0f;
+					const auto [end, error] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), parsed);
+					if (error == std::errc{}) {
+						a_value = std::clamp(parsed, a_min, a_max);
+					} else {
 						logs::warn("{}: '{}' is not a number", a_key, a_text);
 					}
 				},
@@ -146,6 +179,9 @@ namespace Settings
 					Float("Fight", "fStaminaCost", v.kickCost, 0.0f, 500.0f),
 					Float("Fight", "fStagger", v.kickStagger, 0.1f, 2.0f),
 					Bool("Fight", "bSprintKnockdown", v.sprintKnockdown),
+					Bool("Fight", "bSprintKnockdownHeavy", v.sprintKnockdownHeavy),
+					Bool("Fight", "bKickKnockdown", v.kickKnockdown),
+					Bool("Fight", "bKickKnockdownHeavy", v.kickKnockdownHeavy),
 					Float("Fight", "fSprintKnockdownForce", v.sprintKnockdownForce, 0.0f, 20.0f),
 					Float("Fight", "fSprintSlide", v.sprintSlide, 0.0f, 200.0f),
 					Bool("Fight", "bDuringAttacks", v.comboKicks),
@@ -217,28 +253,137 @@ namespace Settings
 				rest.remove_prefix(comma + 1);
 			}
 		}
+
+		// an INI entry onto the setting it names (unknown keys are skipped)
+		void ReadField(const Entry& a_entry)
+		{
+			for (auto& field : Fields()) {
+				if (a_entry.key == Lower(std::format("{}.{}", field.section, field.key))) {
+					field.read(a_entry.value);
+					return;
+				}
+			}
+		}
+
+		// Writes every setting into a_path: known keys are replaced where they are (their comments stay), missing ones go
+		// to the end of their section (a missing section is added). The lists are never touched. A new player file
+		// starts with a header saying what it is.
+		bool Write(const std::filesystem::path& a_path, bool a_user)
+		{
+			std::vector<std::string> lines;
+			{
+				std::ifstream file(a_path);
+				std::string   line;
+				while (std::getline(file, line)) {
+					lines.push_back(line);
+				}
+			}
+			if (a_user && lines.empty()) {
+				lines.assign(kUserHeader.begin(), kUserHeader.end());
+			}
+
+			std::vector<const Field*> pending;
+			for (const auto& field : Fields()) {
+				pending.push_back(&field);
+			}
+
+			std::string                                  section;
+			std::unordered_map<std::string, std::size_t> sectionEnd;  // lower case section -> line after its last entry
+			for (std::size_t i = 0; i < lines.size(); ++i) {
+				const auto trimmed = Trim(lines[i]);
+				if (!trimmed.empty() && trimmed.front() == '[' && trimmed.back() == ']') {
+					section = Lower(Trim(std::string_view(trimmed).substr(1, trimmed.size() - 2)));
+					sectionEnd[section] = i + 1;
+					continue;
+				}
+				if (trimmed.empty() || trimmed[0] == ';' || trimmed[0] == '#') {
+					continue;
+				}
+				sectionEnd[section] = i + 1;
+				const auto equals = trimmed.find('=');
+				if (equals == std::string::npos) {
+					continue;
+				}
+				const auto key = Lower(Trim(std::string_view(trimmed).substr(0, equals)));
+				const auto it = std::ranges::find_if(pending, [&](const Field* a_field) {
+					return Lower(a_field->section) == section && Lower(a_field->key) == key;
+				});
+				if (it == pending.end()) {
+					continue;
+				}
+				std::string comment;
+				if (const auto semicolon = trimmed.find(';', equals); semicolon != std::string::npos) {
+					comment = "  " + trimmed.substr(semicolon);
+				}
+				lines[i] = std::format("{} = {}{}", (*it)->key, (*it)->write(), comment);
+				pending.erase(it);
+			}
+
+			for (const auto* field : pending) {
+				const auto name = Lower(field->section);
+				auto       it = sectionEnd.find(name);
+				if (it == sectionEnd.end()) {
+					if (!lines.empty() && !Trim(lines.back()).empty()) {
+						lines.emplace_back();
+					}
+					lines.push_back(std::format("[{}]", field->section));
+					it = sectionEnd.emplace(name, lines.size()).first;
+				}
+				const auto at = it->second;
+				lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(at), std::format("{} = {}", field->key, field->write()));
+				for (auto& [other, end] : sectionEnd) {
+					if (end >= at && other != name) {
+						++end;
+					}
+				}
+				++it->second;
+			}
+
+			std::error_code error;
+			std::filesystem::create_directories(a_path.parent_path(), error);
+			std::ofstream file(a_path, std::ios::trunc);
+			if (!file) {
+				logs::error("Couldn't open {} for writing (Windows error {})", a_path.string(), GetLastError());
+				return false;
+			}
+			for (const auto& line : lines) {
+				file << line << '\n';
+			}
+			file.close();
+			if (!file) {
+				logs::error("Couldn't write {}", a_path.string());
+				return false;
+			}
+			return true;
+		}
 	}
 
 	void Load()
 	{
 		values = {};
 		lists = {};
-		if (!std::filesystem::exists(kPath)) {
-			logs::warn("{} is missing, using the defaults", kPath);
-		}
-		const auto entries = Read(kPath);
-		for (const auto& e : entries) {
-			for (auto& field : Fields()) {
-				if (e.key == Lower(std::format("{}.{}", field.section, field.key))) {
-					field.read(e.value);
-				}
-			}
+		std::error_code error;
+		const auto&     plugin = PluginIni();
+		logs::info("Settings file {}{}", plugin.string(), std::filesystem::exists(plugin, error) ? "" : " (not found: defaults)");
+		for (const auto& e : Read(plugin)) {
+			ReadField(e);
 			List(e, "unrelentingforce.shouts", lists.shouts);
 			List(e, "doors.exclude", lists.excludeDoors);
 			List(e, "doors.include", lists.includeDoors);
 			List(e, "scenes.factions", lists.sceneFactions);
 			List(e, "beasts.werewolfraces", lists.werewolfRaces);
 			List(e, "beasts.vampirelordraces", lists.vampireLordRaces);
+		}
+		// the player's own settings on top (only the settings: the lists stay the mod INI's)
+		if (const auto user = UserIni(); !user.empty() && std::filesystem::exists(user, error)) {
+			for (const auto& e : Read(user)) {
+				ReadField(e);
+			}
+			logs::info("Your settings read from {}", user.string());
+		} else if (!user.empty() && Write(user, true)) {
+			// first start with this version: the settings so far (the mod's INI, where 2.1 and older saved the menu's
+			// changes) become the player's own file
+			logs::info("Your settings are kept in {} from now on (mod updates don't reset them)", user.string());
 		}
 		if (lists.shouts.empty()) {
 			lists.shouts.emplace_back("Skyrim.esm|0x13E07");
@@ -261,7 +406,10 @@ namespace Settings
 			values.kickGamepadKey2 == Keys::kNone ? Keys::Name(values.kickGamepadKey) :
 			                                        std::format("{} + {}", Keys::Name(values.kickGamepadKey), Keys::Name(values.kickGamepadKey2)),
 			values.questDoors);
-		logs::info("  Only with a weapon drawn {}, only as the Kick power {}", values.weaponDrawnOnly, values.kickPower);
+		logs::info("  Kick people {}, combo kicks {}, only with a weapon drawn {}, only as the Kick power {}", values.fighting, values.comboKicks,
+			values.weaponDrawnOnly, values.kickPower);
+		logs::info("  Knockdown: sprint kicks {} (heavy armor {}), every kick {} (heavy armor {}), force {}", values.sprintKnockdown,
+			values.sprintKnockdownHeavy, values.kickKnockdown, values.kickKnockdownHeavy, values.sprintKnockdownForce);
 		logs::info("  Beast forms: werewolf blows {}, vampire lord blows {} / magic {}, reach {} / {}", values.werewolfDoors, values.vampireLordDoors,
 			values.vampireLordMagic, values.beastReach, values.beastMagicReach);
 		logs::info("  Chests: force {}, open once forced {}", values.chests, values.openChests);
@@ -279,83 +427,30 @@ namespace Settings
 		}
 	}
 
-	// Writes every setting back into the ini: known keys are replaced where they are (their comments stay), missing ones
-	// go to the end of their section (a missing section is added). The lists are never touched.
-	void Save()
+	bool Save()
 	{
-		std::vector<std::string> lines;
-		{
-			std::ifstream file(kPath);
-			std::string   line;
-			while (std::getline(file, line)) {
-				lines.push_back(line);
-			}
+		const auto user = UserIni();
+		if (!user.empty() && Write(user, true)) {
+			logs::info("Settings saved to {}", user.string());
+			return true;
 		}
+		// the Documents folder can't be written: the mod's INI then (a mod update resets it)
+		if (Write(PluginIni(), false)) {
+			logs::info("Settings saved to {}", PluginIni().string());
+			return true;
+		}
+		logs::error("Settings not saved: no file could be written");
+		return false;
+	}
 
-		std::vector<const Field*> pending;
+	std::string Snapshot()
+	{
+		std::string text;
 		for (const auto& field : Fields()) {
-			pending.push_back(&field);
+			text += field.write();
+			text += '|';
 		}
-
-		std::string                                  section;
-		std::unordered_map<std::string, std::size_t> sectionEnd;  // lower case section -> line after its last entry
-		for (std::size_t i = 0; i < lines.size(); ++i) {
-			const auto trimmed = Trim(lines[i]);
-			if (!trimmed.empty() && trimmed.front() == '[' && trimmed.back() == ']') {
-				section = Lower(Trim(std::string_view(trimmed).substr(1, trimmed.size() - 2)));
-				sectionEnd[section] = i + 1;
-				continue;
-			}
-			if (trimmed.empty() || trimmed[0] == ';' || trimmed[0] == '#') {
-				continue;
-			}
-			sectionEnd[section] = i + 1;
-			const auto equals = trimmed.find('=');
-			if (equals == std::string::npos) {
-				continue;
-			}
-			const auto key = Lower(Trim(std::string_view(trimmed).substr(0, equals)));
-			const auto it = std::ranges::find_if(pending, [&](const Field* a_field) {
-				return Lower(a_field->section) == section && Lower(a_field->key) == key;
-			});
-			if (it == pending.end()) {
-				continue;
-			}
-			std::string comment;
-			if (const auto semicolon = trimmed.find(';', equals); semicolon != std::string::npos) {
-				comment = "  " + trimmed.substr(semicolon);
-			}
-			lines[i] = std::format("{} = {}{}", (*it)->key, (*it)->write(), comment);
-			pending.erase(it);
-		}
-
-		for (const auto* field : pending) {
-			const auto name = Lower(field->section);
-			auto       it = sectionEnd.find(name);
-			if (it == sectionEnd.end()) {
-				if (!lines.empty() && !Trim(lines.back()).empty()) {
-					lines.emplace_back();
-				}
-				lines.push_back(std::format("[{}]", field->section));
-				it = sectionEnd.emplace(name, lines.size()).first;
-			}
-			const auto at = it->second;
-			lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(at), std::format("{} = {}", field->key, field->write()));
-			for (auto& [other, end] : sectionEnd) {
-				if (end >= at && other != name) {
-					++end;
-				}
-			}
-			++it->second;
-		}
-
-		std::ofstream file(kPath, std::ios::trunc);
-		for (const auto& line : lines) {
-			file << line << '\n';
-		}
-		if (!file) {
-			logs::error("Couldn't write {}", kPath);
-		}
+		return text;
 	}
 
 	Values& Get() { return values; }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2
+
+- New: "Every kick knocks people down" ([Fight] bKickKnockdown): not only sprint kicks, every kick that lands knocks
+  people in light armor or none over. "Heavy armor too" under it and under the sprint option (bKickKnockdownHeavy,
+  bSprintKnockdownHeavy) knocks down heavy armor as well. All off by default; big creatures still only stagger.
+- Fixed: kicks and the Kick power did nothing for vampires (vampire races aren't flagged playable), custom races and
+  players whose mods switch off some controls. Only OStim/SexLab scenes, cutscenes and beast forms block kicks now.
+- Fixed: walking into a door and kicking could put you on the other side of it (Nordic bar and cage doors). The side
+  you kick from now follows where you look, and the step to kicking distance never goes through anything.
+- Fixed: menu settings reset after restarting the game. They are saved right after each change to
+  Documents\My Games\Skyrim Special Edition\SKSE\KickTheDoor.ini, which mod updates don't touch.
+- The log says why a kick was refused ("Kick refused: ...") and which settings files were read and written.
+
 ## 2.1
 
 (1.5 was released on Nexus as 2.0.)

@@ -85,12 +85,13 @@ namespace Fight
 			return body && body->GetArmorType() == RE::BGSBipedObjectForm::ArmorType::kHeavyArmor;
 		}
 
-		// what keeps someone on their feet when a sprint kick lands: heavy armor, a mount, being big or unable to fall
-		const char* StaysUp(RE::Actor* a_actor)
+		// what keeps someone on their feet when a knockdown kick lands: heavy armor (unless set to fall too), a mount,
+		// being big or unable to fall
+		const char* StaysUp(RE::Actor* a_actor, bool a_heavyFalls)
 		{
 			auto* const race = a_actor->GetRace();
 			auto* const state = a_actor->AsActorState();
-			if (HeavyArmor(a_actor)) {
+			if (!a_heavyFalls && HeavyArmor(a_actor)) {
 				return "heavy armor";
 			}
 			if (!race || race->data.flags.any(RE::RACE_DATA::Flag::kNoKnockdowns) || race->data.raceSize.get() > RE::RACE_SIZE::kMedium) {
@@ -175,8 +176,12 @@ namespace Fight
 			Stagger(a_target, from, s.kickStagger);
 		}
 		Damage(a_player, a_target);
-		const char* stays = a_sprinting ? StaysUp(a_target) : "not sprinting";
-		const bool  down = a_sprinting && s.sprintKnockdown && !stays && s.sprintKnockdownForce > 0.0f;
+		// a sprint kick knocks over with the sprint options, any kick with the "every kick" ones
+		const bool  sprintDown = a_sprinting && s.sprintKnockdown;
+		const bool  knocks = (sprintDown || s.kickKnockdown) && s.sprintKnockdownForce > 0.0f;
+		const bool  heavyFalls = (sprintDown && s.sprintKnockdownHeavy) || (s.kickKnockdown && s.kickKnockdownHeavy);
+		const char* stays = knocks ? StaysUp(a_target, heavyFalls) : (a_sprinting || s.kickKnockdown ? "knockdown off" : "not sprinting");
+		const bool  down = knocks && !stays;
 		if (down) {
 			a_target->GetActorRuntimeData().currentProcess->KnockExplosion(a_target, from, s.sprintKnockdownForce);
 		}
@@ -188,8 +193,7 @@ namespace Fight
 			}
 		}
 		if (s.debugLog) {
-			const char* why = !s.sprintKnockdown || s.sprintKnockdownForce <= 0.0f ? "knockdown off" : stays;
-			logs::info("Kicked {} [{:08X}]: {}", Forms::Name(a_target), a_target->GetFormID(), down ? "knocked down" : std::format("staggered ({})", why));
+			logs::info("Kicked {} [{:08X}]: {}", Forms::Name(a_target), a_target->GetFormID(), down ? "knocked down" : std::format("staggered ({})", stays));
 		}
 	}
 }

@@ -70,7 +70,7 @@ namespace
 SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 64 });
-	logs::info("Kick the Door loading");
+	logs::info("Kick the Door loading (game {})", a_skse->RuntimeVersion().string());
 	Settings::Load();
 	Hooks::Install();
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

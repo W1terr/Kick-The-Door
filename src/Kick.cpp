@@ -1,5 +1,6 @@
 #include "Kick.h"
 
+#include "Beast.h"
 #include "Chests.h"
 #include "Clip.h"
 #include "Fight.h"
@@ -74,6 +75,7 @@ namespace Kick
 			bool               chestBroken{ false };
 			bool               chestOpened{ false };
 			NiPoint3           face;                  // horizontal: where the player faces, or into the door
+			NiPoint3           side;                  // a door: its normal towards the side the player kicks from
 			float              step{ 0.0f };          // how far the player steps in (negative: back)
 			NiPoint3           move;                  // the whole step (door: face * step; chest: to its front)
 			NiPoint3           moved;
@@ -153,9 +155,11 @@ namespace Kick
 			}
 		}
 
-		// the player is in a scene of another mod (OStim, SexLab... by their factions), the game holds the controls (a
-		// cutscene, a scripted scene that took them), or they aren't in their own body (werewolf, vampire lord)
-		bool Busy(RE::PlayerCharacter* a_player)
+		// why the player can't kick now (nullptr: they can). Busy: in a scene of another mod (OStim, SexLab... by their
+		// factions), a cutscene holding the movement controls, or a beast form (Beast breaks doors there). Only signals
+		// no other mod leaves on in normal play: in 2.1 switched-off input handlers, disabled fighting controls and races
+		// without the playable flag (every vampire race, custom races) stopped all kicks for some players
+		const char* WhyNot(RE::PlayerCharacter* a_player)
 		{
 			static const auto factions = [] {
 				std::vector<RE::TESFaction*> found;
@@ -166,35 +170,56 @@ namespace Kick
 				}
 				return found;
 			}();
+			auto* const actorState = a_player->AsActorState();
+			if (!actorState || !a_player->Is3DLoaded()) {
+				return "not loaded";
+			}
+			if (a_player->IsDead()) {
+				return "dead";
+			}
+			if (a_player->IsOnMount()) {
+				return "riding";
+			}
+			if (a_player->IsInKillMove()) {
+				return "in a kill move";
+			}
 			for (auto* const faction : factions) {
 				if (a_player->IsInFaction(faction)) {
-					return true;
+					return "in a scene (scene faction)";
 				}
 			}
-			if (auto* const map = RE::ControlMap::GetSingleton(); map && (!map->IsMovementControlsEnabled() || !map->IsFightingControlsEnabled())) {
-				return true;
+			if (auto* const map = RE::ControlMap::GetSingleton(); map && !map->IsMovementControlsEnabled()) {
+				return "movement controls disabled (cutscene or a mod's scene)";
 			}
-			if (auto* const controls = RE::PlayerControls::GetSingleton(); controls && !state.active) {
-				// another mod switched the player's own handlers off (OStim takes activating away for its scenes)
-				for (auto* handler : std::initializer_list<RE::PlayerInputHandler*>{ controls->movementHandler, controls->activateHandler }) {
-					if (handler && !handler->IsInputEventHandlingEnabled()) {
-						return true;
-					}
-				}
+			if (Beast::Of(a_player) != Beast::Form::kNone) {
+				return "in a beast form";
 			}
-			auto* const race = a_player->GetRace();
-			return race && !race->GetPlayable();
-		}
-
-		bool CanKick(RE::PlayerCharacter* a_player)
-		{
-			auto* const actorState = a_player->AsActorState();
-			const auto  attack = actorState ? actorState->GetAttackState() : RE::ATTACK_STATE_ENUM::kNone;
-			return a_player->Is3DLoaded() && !a_player->IsDead() && !a_player->IsOnMount() && !a_player->IsInKillMove() && !Busy(a_player) &&
-			       !a_player->IsInRagdollState() && !a_player->IsInMidair() && actorState &&
-			       actorState->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal && actorState->GetKnockState() == RE::KNOCK_STATE_ENUM::kNormal &&
-			       !actorState->IsSwimming() && !actorState->IsBleedingOut() && !actorState->IsFlying() &&
-			       (attack == RE::ATTACK_STATE_ENUM::kNone || (Settings::Get().comboKicks && MeleeAttack(attack)));
+			if (a_player->IsInRagdollState()) {
+				return "ragdolled";
+			}
+			if (a_player->IsInMidair()) {
+				return "in the air";
+			}
+			if (actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+				return "sitting, sleeping or using furniture";
+			}
+			if (actorState->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) {
+				return "knocked down";
+			}
+			if (actorState->IsSwimming()) {
+				return "swimming";
+			}
+			if (actorState->IsBleedingOut()) {
+				return "bleeding out";
+			}
+			if (actorState->IsFlying()) {
+				return "flying";
+			}
+			const auto attack = actorState->GetAttackState();
+			if (attack != RE::ATTACK_STATE_ENUM::kNone && !(Settings::Get().comboKicks && MeleeAttack(attack))) {
+				return "attacking, casting or drawing a bow";
+			}
+			return nullptr;
 		}
 
 		bool Interrupted(RE::PlayerCharacter* a_player)
@@ -292,6 +317,22 @@ namespace Kick
 			const NiPoint3 eye = a_player->GetPosition() + NiPoint3{ 0.0f, 0.0f, 70.0f };
 			const auto     ray = ::Ray::Cast(a_player, eye, eye + face * (a_reach + 20.0f));
 			return ray.hit && IsDoor(ray.ref) ? ray.ref : nullptr;
+		}
+
+		// where the player looks at the door from: the camera for the door under the crosshair (a 3rd person camera can
+		// look at it past the character's back), the character's heading for the one found straight ahead
+		NiPoint3 LookAt(RE::PlayerCharacter* a_player, const RE::TESObjectREFR* a_door)
+		{
+			const float heading = a_player->GetAngleZ();
+			const NiPoint3 face{ std::sin(heading), std::cos(heading), 0.0f };
+			auto* const camera = RE::PlayerCamera::GetSingleton();
+			auto* const root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root || a_door != CrosshairRef()) {
+				return face;
+			}
+			NiPoint3 view = M::Column(root->world.rotate, 1);
+			view.z = 0.0f;  // looking down at the door counts like looking straight at it
+			return M::Normalized(view, face);
 		}
 
 		// the game's own movement stops for the kick: a sprint ends and what speed is left doesn't carry the player on
@@ -436,12 +477,15 @@ namespace Kick
 			Doors::Target door;
 			auto          verdict = Doors::Verdict::kNotADoor;
 			float         doorDistance = 0.0f;
+			NiPoint3      doorSide;
+			bool          sideSure = true;
 			if (ref && s.kicking) {
 				verdict = Doors::Check(ref, door);
 				if (verdict == Doors::Verdict::kNotLocked || verdict == Doors::Verdict::kNotLoaded || verdict == Doors::Verdict::kOpen) {
 					verdict = Doors::Verdict::kNotADoor;  // nothing to force: kicked like anything else
 				} else if (verdict != Doors::Verdict::kNotADoor) {
-					doorDistance = Doors::Distance(door.shape, position);
+					doorSide = Doors::KickerSide(door.shape, position, LookAt(a_player, ref), sideSure);
+					doorDistance = Doors::DistanceFrom(door.shape, position, doorSide);
 					if (doorDistance > s.kickReach) {
 						if (!s.fighting) {
 							Doors::Notify(Lang::T("Too far away to kick it."));
@@ -496,11 +540,19 @@ namespace Kick
 				state.door = ref->GetHandle();
 				state.doorVerdict = verdict;
 				state.enoughStamina = verdict == Doors::Verdict::kOk && Stamina(a_player) >= Settings::LockFor(door.level).staminaNeeded;
-				state.face = Doors::NormalTowards(door.shape, position) * -1.0f;
+				state.side = doorSide;
+				state.face = doorSide * -1.0f;
 				if (sprinting) {
 					state.slide = std::max(doorDistance - t.standOff, 0.0f);  // never into the door
 				}
-				state.step = std::clamp(doorDistance - t.standOff - state.slide, -kMaxBack, kMaxStep);
+				// SetPosition moves the body through anything: the step stops short of what is in its way (the door
+				// itself if its bounds lie about where the panel is, a wall behind when stepping back). Looking along
+				// the door from inside its bounds, which way is out isn't known: no step or slide at all.
+				if (sideSure) {
+					state.step = std::clamp(doorDistance - t.standOff - state.slide, -kMaxBack, kMaxStep);
+					state.step = state.step >= 0.0f ? Clear(a_player, state.face, state.step) : -Clear(a_player, doorSide, -state.step);
+				}
+				state.slide = sideSure ? Clear(a_player, state.face, state.slide) : 0.0f;
 			} else {
 				// no turning to anyone and no pulling towards them: the kick goes where the player faces (a sprint
 				// carries them on a little, stopping short of whatever is in the way)
@@ -531,9 +583,10 @@ namespace Kick
 			Halt(a_player);
 			if (s.debugLog) {
 				if (atDoor) {
-					logs::info("Kick at {} [{:08X}] ({} lock, {} kick(s) so far), {:.0f} units away, stamina {:.0f} / {:.0f}{}", Forms::Name(ref),
-						ref->GetFormID(), Doors::LevelName(door.level), Doors::Kicks(ref->GetFormID()), doorDistance, Stamina(a_player),
-						Settings::LockFor(door.level).staminaNeeded, verdict == Doors::Verdict::kOk ? "" : " - it won't give");
+					logs::info("Kick at {} [{:08X}] ({} lock, {} kick(s) so far), {:.0f} units away, step {:.0f}{}, stamina {:.0f} / {:.0f}{}", Forms::Name(ref),
+						ref->GetFormID(), Doors::LevelName(door.level), Doors::Kicks(ref->GetFormID()), doorDistance, state.step,
+						sideSure ? "" : " (side unsure)", Stamina(a_player), Settings::LockFor(door.level).staminaNeeded,
+						verdict == Doors::Verdict::kOk ? "" : " - it won't give");
 				} else {
 					logs::info("Kick{}{}{}, step {:.0f}, slide {:.0f} (run {:.0f}/s)", sprinting ? " while sprinting" : "", attacking ? " out of an attack" : "",
 						quick ? " (quick)" : "",
@@ -551,7 +604,8 @@ namespace Kick
 			}
 			Doors::Target target;
 			const auto    verdict = Doors::Check(ref.get(), target);
-			const auto    from = a_player->GetPosition();
+			// the force comes from the side the kick started on (pressed against the door the body can be past its plane)
+			const auto    from = Doors::OnSide(target.shape, a_player->GetPosition(), state.side);
 			if (verdict != Doors::Verdict::kOk) {
 				if (verdict == state.doorVerdict) {
 					// a door that won't give (needs a key, barred, held by a quest...): only the thud
@@ -739,9 +793,15 @@ namespace Kick
 			return;
 		}
 		const auto& s = Settings::Get();
-		if (std::exchange(requested, false) && !state.active && (s.kicking || s.fighting || s.chests) && GameReady() &&
-			(!s.weaponDrawnOnly || player->AsActorState()->IsWeaponDrawn()) && CanKick(player)) {
-			Start(player);
+		if (std::exchange(requested, false) && !state.active && (s.kicking || s.fighting || s.chests) && GameReady()) {
+			// a refused kick says why in the log (once per press): "the key does nothing" reports can be read
+			const char* why = s.weaponDrawnOnly && !player->AsActorState()->IsWeaponDrawn() ? "weapon not drawn (only with a weapon drawn)" :
+			                                                                                     WhyNot(player);
+			if (why) {
+				logs::info("Kick refused: {}", why);
+			} else {
+				Start(player);
+			}
 		}
 		if (state.active) {
 			Step(player, a_delta);

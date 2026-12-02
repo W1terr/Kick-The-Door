@@ -57,6 +57,15 @@ namespace Doors
 	float Distance(const Shape& a_shape, const RE::NiPoint3& a_point);
 	// a_shape.normal turned towards a_point
 	RE::NiPoint3 NormalTowards(const Shape& a_shape, const RE::NiPoint3& a_point);
+	// a_shape.normal turned towards the side the player kicks from. Their position alone can lie: pressed against the
+	// door (walking into it) the body's center can be past the plane the bounds or the hinges give, while the real
+	// panel is still in front. The player looks at the door they kick, so where they look decides; the position only
+	// when they look along the door. a_sure: false when they look along it from inside its bounds (no way to tell).
+	RE::NiPoint3 KickerSide(const Shape& a_shape, const RE::NiPoint3& a_point, const RE::NiPoint3& a_look, bool& a_sure);
+	// horizontal distance from a point to the panel's a_side face (0 at or past it)
+	float        DistanceFrom(const Shape& a_shape, const RE::NiPoint3& a_point, const RE::NiPoint3& a_side);
+	// a_point moved out to a_side of the panel if it isn't clearly there (where the force comes from)
+	RE::NiPoint3 OnSide(const Shape& a_shape, const RE::NiPoint3& a_point, const RE::NiPoint3& a_side);
 
 	// unlocks it like a picked lock (if it was locked), plays the crash, opens it (load doors only when a_enter) and knocks
 	// over who stands right behind it; a_from = where the force came from (the player)

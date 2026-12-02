@@ -1,7 +1,8 @@
 #pragma once
 
 // Kicking people and creatures: who a kick goes for and what it does to them. A kick staggers whoever it hits (like
-// the first word of Unrelenting Force); kicked while the player sprints, people in light or no armor fall over. The hit
+// the first word of Unrelenting Force); kicked while the player sprints (or with every kick, if set), people in light or
+// no armor fall over (heavy armor too, if set). The hit
 // is a spell the player casts on them (KickTheDoor.esp), so aggression and assault work as with any attack.
 namespace Fight
 {
