@@ -15,6 +15,6 @@ SKSE plugin for Skyrim SE / AE: kick doors open, or blast them open with Unrelen
 - Breaking an owned lock (door or chest) in front of witnesses is trespassing, as picking it is.
 - Menu and messages in English, French, German, Italian, Spanish, Polish, Russian, Japanese and Chinese.
 
-Settings: SKSE Menu Framework > Kick the Door, saved to `Documents\My Games\Skyrim Special Edition\SKSE\KickTheDoor.ini`; the defaults and lists are in `SKSE\Plugins\KickTheDoor.ini`.
+Settings: SKSE Menu Framework > Kick the Door, saved to `SKSE\Plugins\KickTheDoor_User.ini` (MO2: overwrite); the defaults and lists are in `SKSE\Plugins\KickTheDoor.ini`.
 
 Requires SKSE and Address Library for SKSE Plugins; SKSE Menu Framework 3 for the in-game menu. KickTheDoor.esp is ESL flagged and only holds the impact sound, the kick's hit and damage and the Kick power (no edits to other records).

@@ -125,7 +125,7 @@ namespace Settings
 	};
 
 	void Load();
-	bool        Save();      // to the player's own file (Documents, next to the log), else the mod's INI; false: not written
+	bool        Save();      // to the player's own Data\SKSE\Plugins\KickTheDoor_User.ini; false: not written
 	std::string Snapshot();  // every setting as it would be written (the menu saves when this changes)
 
 	Values&      Get();

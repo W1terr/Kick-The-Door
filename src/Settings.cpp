@@ -4,27 +4,30 @@ namespace Settings
 {
 	namespace
 	{
-		// The mod's own INI (Data\SKSE\Plugins, next to the DLL): the defaults and the lists. Found from where the DLL
-		// is, not from the working folder.
-		const std::filesystem::path& PluginIni()
+		// Data\SKSE\Plugins as the game sees it: from the game's own folder, not the working folder or our DLL's path
+		// (under Mod Organizer the DLL's path is its real mod folder, and a file written there would bypass the
+		// virtual Data folder and its overwrite).
+		const std::filesystem::path& PluginsFolder()
 		{
 			static const std::filesystem::path path = [] {
-				HMODULE module = nullptr;
 				wchar_t buffer[MAX_PATH]{};
-				if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-						reinterpret_cast<LPCWSTR>(&PluginIni), &module) &&
-					GetModuleFileNameW(module, buffer, MAX_PATH) > 0) {
-					return std::filesystem::path(buffer).parent_path() / "KickTheDoor.ini";
-				}
-				return std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "KickTheDoor.ini";
+				const auto game = GetModuleFileNameW(nullptr, buffer, MAX_PATH) > 0 ? std::filesystem::path(buffer).parent_path() :
+				                                                                       std::filesystem::current_path();
+				return game / "Data" / "SKSE" / "Plugins";
 			}();
 			return path;
 		}
 
-		// The player's own settings, as the menu leaves them: Documents\My Games\Skyrim Special Edition\SKSE, next to
-		// our log, read on top of the mod's INI. Outside the mod's files, so a mod update or reinstall (a fresh INI with
-		// the defaults) or a mod manager putting its copy of the INI back doesn't reset them.
-		std::filesystem::path UserIni()
+		// the mod's own INI: the defaults and the lists
+		std::filesystem::path PluginIni() { return PluginsFolder() / "KickTheDoor.ini"; }
+
+		// The player's own settings, as the menu leaves them, read on top of the mod's INI. A file the mod doesn't ship,
+		// so Mod Organizer puts it in overwrite (Vortex leaves it alone) and a mod update or reinstall (a fresh INI with
+		// the defaults) doesn't reset it.
+		std::filesystem::path UserIni() { return PluginsFolder() / "KickTheDoor_User.ini"; }
+
+		// where the first 2.2 build kept them (Documents\My Games\Skyrim Special Edition\SKSE): taken over once
+		std::filesystem::path OldUserIni()
 		{
 			const auto folder = SKSE::log::log_directory();
 			return folder ? *folder / "KickTheDoor.ini" : std::filesystem::path{};
@@ -32,8 +35,8 @@ namespace Settings
 
 		constexpr std::array<const char*, 3> kUserHeader{
 			"; Kick the Door - your settings, written by the in-game menu (SKSE Menu Framework > Kick the Door).",
-			R"(; Read on top of Data\SKSE\Plugins\KickTheDoor.ini, whose values are the defaults. Delete this file to go back)",
-			"; to them. The door, shout, scene and race lists are only read from that INI.",
+			"; Read on top of KickTheDoor.ini, whose values are the defaults. Delete this file to go back to them.",
+			"; The door, shout, scene and race lists are only read from KickTheDoor.ini.",
 		};
 
 		Values     values;
@@ -265,10 +268,10 @@ namespace Settings
 			}
 		}
 
-		// Writes every setting into a_path: known keys are replaced where they are (their comments stay), missing ones go
-		// to the end of their section (a missing section is added). The lists are never touched. A new player file
-		// starts with a header saying what it is.
-		bool Write(const std::filesystem::path& a_path, bool a_user)
+		// Writes every setting into the player's file a_path: known keys are replaced where they are (their comments
+		// stay), missing ones go to the end of their section (a missing section is added). A new file starts with a
+		// header saying what it is.
+		bool Write(const std::filesystem::path& a_path)
 		{
 			std::vector<std::string> lines;
 			{
@@ -278,7 +281,7 @@ namespace Settings
 					lines.push_back(line);
 				}
 			}
-			if (a_user && lines.empty()) {
+			if (lines.empty()) {
 				lines.assign(kUserHeader.begin(), kUserHeader.end());
 			}
 
@@ -363,7 +366,7 @@ namespace Settings
 		values = {};
 		lists = {};
 		std::error_code error;
-		const auto&     plugin = PluginIni();
+		const auto      plugin = PluginIni();
 		logs::info("Settings file {}{}", plugin.string(), std::filesystem::exists(plugin, error) ? "" : " (not found: defaults)");
 		for (const auto& e : Read(plugin)) {
 			ReadField(e);
@@ -375,15 +378,24 @@ namespace Settings
 			List(e, "beasts.vampirelordraces", lists.vampireLordRaces);
 		}
 		// the player's own settings on top (only the settings: the lists stay the mod INI's)
-		if (const auto user = UserIni(); !user.empty() && std::filesystem::exists(user, error)) {
+		const auto user = UserIni();
+		if (std::filesystem::exists(user, error)) {
 			for (const auto& e : Read(user)) {
 				ReadField(e);
 			}
 			logs::info("Your settings read from {}", user.string());
-		} else if (!user.empty() && Write(user, true)) {
+		} else {
 			// first start with this version: the settings so far (the mod's INI, where 2.1 and older saved the menu's
-			// changes) become the player's own file
-			logs::info("Your settings are kept in {} from now on (mod updates don't reset them)", user.string());
+			// changes, or the first 2.2 build's file in Documents) become the player's own file
+			if (const auto old = OldUserIni(); !old.empty() && std::filesystem::exists(old, error)) {
+				for (const auto& e : Read(old)) {
+					ReadField(e);
+				}
+				logs::info("Settings taken over from {}", old.string());
+			}
+			if (Write(user)) {
+				logs::info("Your settings are kept in {} from now on (mod updates don't reset them)", user.string());
+			}
 		}
 		if (lists.shouts.empty()) {
 			lists.shouts.emplace_back("Skyrim.esm|0x13E07");
@@ -430,17 +442,11 @@ namespace Settings
 	bool Save()
 	{
 		const auto user = UserIni();
-		if (!user.empty() && Write(user, true)) {
-			logs::info("Settings saved to {}", user.string());
-			return true;
+		if (!Write(user)) {
+			return false;  // logged by Write
 		}
-		// the Documents folder can't be written: the mod's INI then (a mod update resets it)
-		if (Write(PluginIni(), false)) {
-			logs::info("Settings saved to {}", PluginIni().string());
-			return true;
-		}
-		logs::error("Settings not saved: no file could be written");
-		return false;
+		logs::info("Settings saved to {}", user.string());
+		return true;
 	}
 
 	std::string Snapshot()

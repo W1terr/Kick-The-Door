@@ -10,7 +10,7 @@
 - Fixed: walking into a door and kicking could put you on the other side of it (Nordic bar and cage doors). The side
   you kick from now follows where you look, and the step to kicking distance never goes through anything.
 - Fixed: menu settings reset after restarting the game. They are saved right after each change to
-  Documents\My Games\Skyrim Special Edition\SKSE\KickTheDoor.ini, which mod updates don't touch.
+  Data\SKSE\Plugins\KickTheDoor_User.ini (Mod Organizer: overwrite), which mod updates don't touch.
 - The log says why a kick was refused ("Kick refused: ...") and which settings files were read and written.
 
 ## 2.1
