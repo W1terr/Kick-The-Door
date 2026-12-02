@@ -46,6 +46,9 @@ namespace Settings
 		int   kickGamepadKey{ Keys::kNone };
 		int   kickGamepadKey2{ Keys::kNone };  // set: hold kickGamepadKey and press this one (or both at once) to kick
 		float holdTime{ 0.0f };         // how long the key is held before the kick starts (0: on press)
+		bool  doubleTap{ false };         // the kick key kicks on a quick second tap (the first one does its own action)
+		bool  gamepadDoubleTap{ false };  // the same for the gamepad button
+		float doubleTapTime{ 0.3f };      // the second tap must follow the first within this long (seconds)
 		float kickReach{ 170.0f };      // the farthest the player may stand from the door
 		bool  enterLoadDoors{ true };   // a kicked load door takes you through right away
 		bool  weaponDrawnOnly{ false }; // the kick key (and the Kick power) only does something with a weapon (or fists) out

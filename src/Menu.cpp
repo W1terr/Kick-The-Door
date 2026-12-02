@@ -130,6 +130,10 @@ namespace Menu
 			SameLine(190.0f);
 			KeyButton("kb2", s.kickKey2, false);
 			Hint("A second key: hold the kick key and press this one (or press both at once) to kick, for example Left Shift + G. The key that completes the pair does nothing else meanwhile; the one you hold first keeps its own action. None: the kick key kicks on its own.");
+			BeginDisabled(s.kickKey2 != Keys::kNone);
+			Checkbox(Id("Double tap", "kb").c_str(), &s.doubleTap);
+			EndDisabled();
+			Hint("Tap the kick key twice quickly to kick. The first tap still does what the key does in the game; the second one kicks instead. Not with a second key set.");
 			Text("%s", T("Gamepad button"));
 			SameLine(190.0f);
 			KeyButton("pad", s.kickGamepadKey, true);
@@ -137,6 +141,14 @@ namespace Menu
 			SameLine(190.0f);
 			KeyButton("pad2", s.kickGamepadKey2, true);
 			Hint("A second gamepad button: hold the first one and press this one (or press both at once) to kick. The button that completes the pair does nothing else meanwhile; the one you hold first keeps its own action, so pick one whose action doesn't matter (or helps). None: the first button kicks on its own.");
+			BeginDisabled(s.kickGamepadKey2 != Keys::kNone);
+			Checkbox(Id("Double tap", "pad").c_str(), &s.gamepadDoubleTap);
+			EndDisabled();
+			Hint("Tap the gamepad button twice quickly to kick. The first tap still does what the button does in the game; the second one kicks instead, so a button already in use can kick too. Not with a second button set.");
+			BeginDisabled(!s.doubleTap && !s.gamepadDoubleTap);
+			SliderFloat(Id("Double tap within").c_str(), &s.doubleTapTime, 0.15f, 0.6f, "%.2f s");
+			EndDisabled();
+			Hint("How quickly the second tap must follow the first.");
 			EndDisabled();
 			SliderFloat(Id("Hold for").c_str(), &s.holdTime, 0.0f, 1.0f, "%.2f s");
 			Hint("How long the key is held before the kick starts (0: on press).");

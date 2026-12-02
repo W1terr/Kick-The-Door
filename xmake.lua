@@ -15,7 +15,7 @@ add_requires("nlohmann_json")
 
 -- define targets
 target("KickTheDoor")
-    set_version("2.2.0")
+    set_version("2.3.0")
     add_rules("commonlibsse-ng.plugin", {
         name = "KickTheDoor",
         author = "W1ter",

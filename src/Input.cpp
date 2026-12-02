@@ -21,6 +21,21 @@ namespace Input
 		};
 		std::array<Pair, 2> pairs;  // keyboard / mouse, gamepad
 
+		// Double tap: the first tap reaches the game as always, a second one soon after kicks instead (the game doesn't
+		// get it). Only for a kick key without a second key.
+		using Clock = std::chrono::steady_clock;
+		constexpr auto kSameEvent = std::chrono::milliseconds(20);  // seen again by the other sink, not a new tap
+
+		struct Tap
+		{
+			int               code{ Keys::kNone };
+			bool              armed{ false };  // a first tap waits for its second
+			bool              keep{ false };   // the last press was a second tap: held back from the game
+			Clock::time_point first{};
+			Clock::time_point seen{};
+		};
+		std::array<Tap, 2> taps;  // keyboard / mouse, gamepad
+
 		int CodeOf(const RE::InputEvent* a_event)
 		{
 			const auto* button = a_event->AsButtonEvent();
@@ -50,6 +65,35 @@ namespace Input
 					pairs[i] = { first, second, false };
 				}
 			}
+			const std::array<std::pair<int, bool>, 2> tapped{ { { s.kickKey, s.doubleTap && s.kickKey2 == Keys::kNone },
+				{ s.kickGamepadKey, s.gamepadDoubleTap && s.kickGamepadKey2 == Keys::kNone } } };
+			for (std::size_t i = 0; i < taps.size(); ++i) {
+				const int code = !s.kickPower && tapped[i].second && Valid(tapped[i].first) ? tapped[i].first : Keys::kNone;
+				if (taps[i].code != code) {
+					taps[i] = { .code = code };
+				}
+			}
+		}
+
+		// a press of a double-tap key: the first tap arms, a second within the window kicks and is kept from the game
+		void Tapped(Tap& a_tap)
+		{
+			const auto now = Clock::now();
+			if (now - a_tap.seen < kSameEvent) {
+				kept[a_tap.code] = a_tap.keep;  // the same press, this frame's events going to the next sink
+				return;
+			}
+			a_tap.seen = now;
+			const auto window = std::chrono::duration<float>(Settings::Get().doubleTapTime);
+			a_tap.keep = a_tap.armed && now - a_tap.first <= window && Playing();
+			if (a_tap.keep) {
+				a_tap.armed = false;
+				Kick::Request();
+			} else {
+				a_tap.armed = true;
+				a_tap.first = now;
+			}
+			kept[a_tap.code] = a_tap.keep;
 		}
 
 		// This frame's events, once per sink that sees them (the same events give the same result each time): which
@@ -57,7 +101,7 @@ namespace Input
 		void Scan(RE::InputEvent* a_head)
 		{
 			Refresh();
-			if (pairs[0].first == Keys::kNone && pairs[1].first == Keys::kNone) {
+			if (pairs[0].first == Keys::kNone && pairs[1].first == Keys::kNone && taps[0].code == Keys::kNone && taps[1].code == Keys::kNone) {
 				kept.fill(false);
 				return;
 			}
@@ -71,6 +115,11 @@ namespace Input
 				const int code = CodeOf(event);
 				if (code == Keys::kNone) {
 					continue;
+				}
+				for (auto& tap : taps) {
+					if (tap.code == code && event->AsButtonEvent()->IsDown()) {
+						Tapped(tap);
+					}
 				}
 				for (auto& pair : pairs) {
 					if (pair.first == Keys::kNone || (code != pair.first && code != pair.second)) {

@@ -174,6 +174,9 @@ namespace Settings
 					Int("Kick", "iGamepadKey", v.kickGamepadKey, -1, 281),
 					Int("Kick", "iGamepadKey2", v.kickGamepadKey2, -1, 281),
 					Float("Kick", "fHoldTime", v.holdTime, 0.0f, 2.0f),
+					Bool("Kick", "bDoubleTap", v.doubleTap),
+					Bool("Kick", "bGamepadDoubleTap", v.gamepadDoubleTap),
+					Float("Kick", "fDoubleTapTime", v.doubleTapTime, 0.15f, 0.6f),
 					Float("Kick", "fReach", v.kickReach, 80.0f, 300.0f),
 					Bool("Kick", "bEnterLoadDoors", v.enterLoadDoors),
 					Bool("Kick", "bOnlyWithWeaponDrawn", v.weaponDrawnOnly),
@@ -418,6 +421,7 @@ namespace Settings
 			values.kickGamepadKey2 == Keys::kNone ? Keys::Name(values.kickGamepadKey) :
 			                                        std::format("{} + {}", Keys::Name(values.kickGamepadKey), Keys::Name(values.kickGamepadKey2)),
 			values.questDoors);
+		logs::info("  Double tap: key {}, gamepad {}, within {} s", values.doubleTap, values.gamepadDoubleTap, values.doubleTapTime);
 		logs::info("  Kick people {}, combo kicks {}, only with a weapon drawn {}, only as the Kick power {}", values.fighting, values.comboKicks,
 			values.weaponDrawnOnly, values.kickPower);
 		logs::info("  Knockdown: sprint kicks {} (heavy armor {}), every kick {} (heavy armor {}), force {}", values.sprintKnockdown,

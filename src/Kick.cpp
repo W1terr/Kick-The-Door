@@ -764,9 +764,9 @@ namespace Kick
 	{
 		const auto& s = Settings::Get();
 		const int   code = Keys::Code(a_event);
-		// only the Kick power kicks; key pairs are Input's
-		const bool key = code == s.kickKey && s.kickKey2 == Keys::kNone;
-		const bool pad = code == s.kickGamepadKey && s.kickGamepadKey2 == Keys::kNone;
+		// only the Kick power kicks; key pairs and double taps are Input's
+		const bool key = code == s.kickKey && s.kickKey2 == Keys::kNone && !s.doubleTap;
+		const bool pad = code == s.kickGamepadKey && s.kickGamepadKey2 == Keys::kNone && !s.gamepadDoubleTap;
 		if (s.kickPower || code == Keys::kNone || (!key && !pad)) {
 			return;
 		}

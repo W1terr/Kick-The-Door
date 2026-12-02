@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3
+
+- New: double tap ("Double tap" under the kick key and the gamepad button; [Kick] bDoubleTap / bGamepadDoubleTap,
+  fDoubleTapTime 0.3 s). Tap twice quickly to kick: the first tap still does the key's own action, the second kicks
+  instead and the game doesn't get it, so a button already in use can kick too. Off by default; not with a second key.
+
 ## 2.2
 
 - New: "Every kick knocks people down" ([Fight] bKickKnockdown): not only sprint kicks, every kick that lands knocks
